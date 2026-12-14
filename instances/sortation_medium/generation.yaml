@@ -23,8 +23,6 @@ num_tasks_reveal:
 - 4000
 - 6000
 - 8000
-- 10000
-- 12000
 filename_pattern: sortation_medium_<numTasksReveal>_<teamSize>.json
 agent_density:
   2000: 0.091241

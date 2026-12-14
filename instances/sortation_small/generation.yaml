@@ -12,33 +12,27 @@ sampling: independent uniform E and S cells
 numpy_seed: 20261119
 python_random_seed: 20261119
 team_sizes:
-- 100
 - 200
-- 300
 - 400
-- 500
 - 600
-- 700
 - 800
+- 1000
+- 1200
 num_tasks_reveal:
-- 100
 - 200
-- 300
 - 400
-- 500
 - 600
-- 700
+- 800
 filename_pattern: sortation_small_<numTasksReveal>_<teamSize>.json
 agent_density:
-  100: 0.063939
   200: 0.127877
-  300: 0.191816
   400: 0.255754
-  500: 0.319693
   600: 0.383632
-  700: 0.44757
   800: 0.511509
+  1000: 0.639386
+  1200: 0.767263
 additional_agent_seeds:
   600: 2026112500
-  700: 2026112600
   800: 2026112700
+  1000: 2026112900
+  1200: 2026113100
