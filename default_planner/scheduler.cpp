@@ -103,7 +103,7 @@ static bool parking_clearance_ready = false;
 
 // Bump the version whenever the clearance algorithm changes. These settings
 // are also stored in the cache, so changing them automatically rebuilds it.
-constexpr int kClearanceCacheVersion = 2;
+constexpr int kClearanceCacheVersion = 3; // Static obstacle distances before smoothing.
 constexpr bool kUseNeighbourhoodClearance = true;
 constexpr double kNeighbourhoodDecay = 0.25;
 constexpr double kNeighbourhoodMinWeight = 0.01;
@@ -339,7 +339,7 @@ static ClearanceTable calculate_map_clearance(const std::vector<int>& map, int r
         int r = loc / cols;
         int c = loc % cols;
         // The nearest outside-map cell is one step beyond the outermost row/column.
-        // Combine its Chebyshev distance with the nearest real/virtual obstacle.
+        // Combine its Chebyshev distance with the nearest map obstacle.
         if (boundary_aware)
             cell_clearance = std::min(cell_clearance, std::min({r + 1, rows - r, c + 1, cols - c}));
         int top = std::max(0, r - cell_clearance);
@@ -368,13 +368,13 @@ static ClearanceTable calculate_map_clearance(const std::vector<int>& map, int r
 
 ClearanceTable calculate_neighbourhood_clearance(
     const SharedEnvironment* env,
-    const ClearanceTable& iterative_clearance,
+    const ClearanceTable& base_clearance,
     double decay, double min_weight)
 {
     if (!env || env->rows <= 0 || env->cols <= 0 ||
         static_cast<long long>(env->rows) * env->cols != env->map.size() ||
         env->map.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
-        iterative_clearance.size() != env->map.size())
+        base_clearance.size() != env->map.size())
         throw std::invalid_argument("Neighbourhood clearance requires matching map and table dimensions");
     if (!std::isfinite(decay) || decay < 0.0 || decay >= 1.0 ||
         !std::isfinite(min_weight) || min_weight <= 0.0 || min_weight > 1.0)
@@ -396,9 +396,9 @@ ClearanceTable calculate_neighbourhood_clearance(
             const int loc = r * cols + c;
             if (env->map[loc] != 1)
             {
-                const double clearance = std::get<0>(iterative_clearance[loc]);
+                const double clearance = std::get<0>(base_clearance[loc]);
                 if (!std::isfinite(clearance) || clearance <= 0)
-                    throw std::invalid_argument("Traversable cells require positive iterative clearance");
+                    throw std::invalid_argument("Traversable cells require positive base clearance");
                 row_sum += clearance;
                 ++row_count;
             }
@@ -435,7 +435,7 @@ ClearanceTable calculate_neighbourhood_clearance(
         const int loc = r * cols + c;
         if (env->map[loc] == 1)
             continue;
-        double inner_sum = std::get<0>(iterative_clearance[loc]);
+        double inner_sum = std::get<0>(base_clearance[loc]);
         int inner_count = 1;
         double weighted_sum = static_cast<double>(inner_sum);
         double total_weight = 1.0;
@@ -503,85 +503,6 @@ void refresh_sorted_cells_by_clearance(const SharedEnvironment* env, double min_
     refresh_clearance_levels();
 }
 
-static void build_sort_clearance(const SharedEnvironment* env, int rows, int cols)
-{
-    map_clearance = calculate_map_clearance(env->map, rows, cols, env->boundary_aware_clearance);
-    refresh_sorted_cells_by_clearance(env);
-}
-
-static void build_sort_clearance_with_update(const SharedEnvironment* env, int rows, int cols,
-                                            bool build_ranking = true)
-{
-    const int map_size = static_cast<int>(env->map.size());
-
-    std::vector<int> temp_map = env->map;
-    std::vector<bool> selected(map_size, false);
-    map_clearance.assign(map_size, std::make_tuple(0, 0));
-
-    sorted_cell_ids_by_clearance.clear();
-    if (build_ranking)
-        sorted_cell_ids_by_clearance.reserve(map_size);
-
-    ClearanceTable last_temp_clearance;
-
-    // Iteratively pick the current best cell and then block it in the temporary map.
-    // This makes each next selection reflect previously chosen dummy parking cells.
-    for (int step = 0; step < map_size; ++step)
-    {
-        // Recompute clearance after each virtual placement so ranking adapts over time.
-        ClearanceTable temp_clearance = calculate_map_clearance(temp_map, rows, cols, env->boundary_aware_clearance);
-        last_temp_clearance = temp_clearance;
-
-        int best_loc = -1;
-        for (int loc = 0; loc < map_size; ++loc)
-        {
-            if (selected[loc])
-                continue;
-
-            if (best_loc == -1)
-            {
-                best_loc = loc;
-                continue;
-            }
-
-            const auto& current = temp_clearance[loc];
-            const auto& best = temp_clearance[best_loc];
-            if (std::get<0>(current) > std::get<0>(best) ||
-                (std::get<0>(current) == std::get<0>(best) && std::get<1>(current) < std::get<1>(best)) ||
-                (std::get<0>(current) == std::get<0>(best) && std::get<1>(current) == std::get<1>(best) && loc < best_loc))
-            {
-                best_loc = loc;
-            }
-        }
-
-        if (best_loc == -1)
-            break;
-
-        // Mark selected location as obstacle for the next iteration.
-        // Persist the clearance that was actually used when this location was selected.
-        if (build_ranking)
-            sorted_cell_ids_by_clearance.push_back(best_loc);
-        map_clearance[best_loc] = temp_clearance[best_loc];
-        selected[best_loc] = true;
-        temp_map[best_loc] = 1;
-    }
-
-    // Safety fallback for any cells not selected by the iterative construction.
-    for (int loc = 0; loc < map_size; ++loc)
-    {
-        if (!selected[loc])
-        {
-            if (build_ranking)
-                sorted_cell_ids_by_clearance.push_back(loc);
-            if (!last_temp_clearance.empty())
-                map_clearance[loc] = last_temp_clearance[loc];
-        }
-    }
-
-    if (build_ranking)
-        refresh_clearance_levels();
-}
-
 void calculate_neighbourhood_clearance(const SharedEnvironment* env, double decay, double min_weight)
 {
     map_clearance = calculate_neighbourhood_clearance(env, map_clearance, decay, min_weight);
@@ -607,9 +528,8 @@ static void ensure_parking_clearance(const SharedEnvironment* env)
         cout << "[clearance] Loaded cache: " << cache_path << endl;
     else
     {
-        // The iterative selection defines the values even without a ranking.
-        // Sort only after computing or loading the final table below.
-        build_sort_clearance_with_update(env, rows, cols, false);
+        // Measure all cells against the same fixed map, then smooth once before ranking.
+        map_clearance = calculate_map_clearance(env->map, rows, cols, env->boundary_aware_clearance);
         if (kUseNeighbourhoodClearance)
             map_clearance = calculate_neighbourhood_clearance(
                 env, map_clearance, kNeighbourhoodDecay, kNeighbourhoodMinWeight);

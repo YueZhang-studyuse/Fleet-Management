@@ -213,34 +213,36 @@ these destination penalties.
 Clearance preprocessing stores one shared table of `(double clearance, int tie-breaker)`.
 Models 3–5, 7 and 8 build it during initialization, before timestep 0, so its
 construction counts toward preprocessing rather than the online planning budget.
-Models 7 and 8 skip the sorted-cell ranking but retain the same iterative
-clearance values and neighbourhood calculation. Models 1, 2 and 6 skip the table.
-After the iterative table is built, `calculate_neighbourhood_clearance`
-replaces it with distance-decayed neighbourhood scores; models 3–5 then sort it.
-The default decay is 0.5, using Chebyshev rings 1–6 and zero tie-breakers.
-Both clearance-based preselection and parking penalties use the updated table.
+On a cache miss, the scheduler computes Chebyshev distances to the nearest
+obstacle once on the original map. It then smooths that table once with
+`calculate_neighbourhood_clearance`. Selecting parking cells no longer adds
+virtual obstacles or changes the scores. The scheduler uses decay 0.25 and a
+minimum weight of 0.01, which includes Chebyshev rings 1–3. Smoothed scores have
+zero tie-breakers. Models 3–5 sort the final table, models 7 and 8 use it
+directly, and models 1, 2 and 6 skip clearance preprocessing.
 
 Base clearance treats outside-map cells as walls by default. A traversable edge
-cell has base clearance 1; interior cells use the smaller of the nearest obstacle
-distance and the distance to an outside wall. The iterative obstacle-count
-tie-breaker also counts outside walls. Disable this with
-`--boundaryAwareClearance false` to restore the previous calculation, or explicitly
+cell has base clearance 1. Interior cells use the smaller of the nearest obstacle
+distance and the distance to an outside wall. The base obstacle-count
+tie-breaker also counts outside walls. Use
+`--boundaryAwareClearance false` to ignore outside walls, or explicitly
 enable it with `--boundaryAwareClearance true`. The C++ setting is
 `SharedEnvironment::boundary_aware_clearance`, configured before initialization.
-Neighbourhood smoothing is unchanged: it only averages in-map traversable cells,
+Neighbourhood smoothing only averages in-map traversable cells,
 so a final smoothed edge score can exceed 1.
 
 The final table is cached beside the source map, for example
-`instances/empty/maps/empty-32-32.map.clearance.json`. Later runs load it during
+`instances/sortation_small/maps/sortation_small.map.clearance.json`. Later runs load it during
 initialization and sort only when the model needs a ranking. Models share the
 cache regardless of agent count, tasks or commit window. Map contents, dimensions,
-algorithm version, boundary-awareness flag and neighbourhood settings are checked before loading; missing,
-invalid or stale caches are recomputed and replaced. Cache writes are atomic;
+algorithm version, boundary-awareness flag and neighbourhood settings are checked
+before loading. Cache version 3 replaces earlier iterative tables. Missing,
+invalid or stale caches are recomputed and replaced. Cache writes are atomic and
 write failures leave the computed table available for the current run.
-Generated caches are ignored by Git. Maps without `SharedEnvironment::map_path`
+Maps without `SharedEnvironment::map_path`
 use in-memory preprocessing only.
 
-For the original iterative-clearance baseline, set `kUseNeighbourhoodClearance`
+For unsmoothed static clearance, set `kUseNeighbourhoodClearance`
 to `false` in `default_planner/scheduler.cpp` and rebuild. This setting, along with
 `kNeighbourhoodDecay` and `kNeighbourhoodMinWeight`, automatically invalidates
 incompatible caches. Bump `kClearanceCacheVersion` after changing the underlying

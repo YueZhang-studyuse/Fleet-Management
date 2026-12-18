@@ -17,7 +17,7 @@ namespace DefaultPlanner{
 
 using ClearanceTable = std::vector<std::tuple<double,int>>;
 
-// Precompute iterative and neighbourhood clearance for parking models 3, 4, 5, 7 and 8.
+// Precompute static clearance and smooth it for parking models 3, 4, 5, 7 and 8.
 // Models 7 and 8 need only the table, so skip the sorted-cell ranking.
 // Load/save a validated disk cache beside env->map_path when provided.
 // Base clearance includes outside-map walls when env->boundary_aware_clearance
@@ -77,7 +77,7 @@ bool isTaskNode(ListDigraph::Node node, ListDigraph& g, ListDigraph::Node sink);
 unordered_map<int,list<int>> get_guide_path();
 // Empty until clearance preprocessing has been requested for this simulation.
 const ClearanceTable& get_map_clearance();
-// Smooth a completed iterative table without modifying it. Chebyshev rings
+// Smooth a base clearance table without modifying it. Chebyshev rings
 // contain only in-map traversable cells; empty rings have no weight.
 // Returns (fractional clearance, 0), or (0, 0) for obstacles. Defaults include
 // radii 1..6; rings with weight below min_weight are omitted.
@@ -86,7 +86,7 @@ const ClearanceTable& get_map_clearance();
 // populate caches or change the clearance used by parking assignment.
 ClearanceTable calculate_neighbourhood_clearance(
     const SharedEnvironment* env,
-    const ClearanceTable& iterative_clearance,
+    const ClearanceTable& base_clearance,
     double decay = 0.5, double min_weight = 0.01);
 // Replace the shared table with neighbourhood scores and refresh its ranking.
 // Initialization uses kUseNeighbourhoodClearance to select the cached baseline.
