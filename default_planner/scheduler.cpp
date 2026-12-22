@@ -11,6 +11,7 @@
 #include <limits>
 #include <numeric>
 #include <queue>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -103,7 +104,7 @@ static bool parking_clearance_ready = false;
 
 // Bump the version whenever the clearance algorithm changes. These settings
 // are also stored in the cache, so changing them automatically rebuilds it.
-constexpr int kClearanceCacheVersion = 3; // Static obstacle distances before smoothing.
+constexpr int kClearanceCacheVersion = 4;
 constexpr bool kUseNeighbourhoodClearance = true;
 constexpr double kNeighbourhoodDecay = 0.25;
 constexpr double kNeighbourhoodMinWeight = 0.01;
@@ -124,6 +125,7 @@ static nlohmann::json clearance_cache_metadata(const SharedEnvironment* env)
     }
     return {{"version", kClearanceCacheVersion}, {"rows", env->rows}, {"cols", env->cols},
             {"map_fingerprint", std::to_string(fingerprint)},
+            {"iterative", env->iterative_clearance},
             {"boundary_aware", env->boundary_aware_clearance},
             {"neighbourhood", kUseNeighbourhoodClearance},
             {"decay", kNeighbourhoodDecay}, {"min_weight", kNeighbourhoodMinWeight}};
@@ -366,6 +368,43 @@ static ClearanceTable calculate_map_clearance(const std::vector<int>& map, int r
     return clearance;
 }
 
+// Freeze the best cell's score, then count it as a wall for subsequent choices.
+// Updating only affected cells gives the same distances and obstacle counts
+// as rerunning the full map BFS after each virtual placement.
+static void apply_iterative_clearance(ClearanceTable& clearance, int rows, int cols)
+{
+    // Highest distance first, then fewest nearest walls, then lowest cell id.
+    std::set<std::tuple<double, int, int>> pending;
+    for (int loc = 0; loc < static_cast<int>(clearance.size()); ++loc)
+    {
+        const auto [distance, walls] = clearance[loc];
+        if (distance > 0)
+            pending.emplace(-distance, walls, loc);
+    }
+
+    while (!pending.empty())
+    {
+        const int best = std::get<2>(*pending.begin());
+        pending.erase(pending.begin());
+        const int row = best / cols, col = best % cols;
+        // No remaining cell has a larger clearance than the selected cell.
+        const int radius = static_cast<int>(std::get<0>(clearance[best]));
+        for (int r = std::max(0, row - radius); r <= std::min(rows - 1, row + radius); ++r)
+        for (int c = std::max(0, col - radius); c <= std::min(cols - 1, col + radius); ++c)
+        {
+            const int loc = r * cols + c;
+            const int d = std::max(std::abs(r - row), std::abs(c - col));
+            auto& [distance, walls] = clearance[loc];
+            if (d > distance || !pending.erase({-distance, walls, loc}))
+                continue; // Unaffected or already selected.
+            // A closer wall is the only one at the new minimum distance.
+            walls = d < distance ? 1 : walls + 1;
+            distance = d;
+            pending.emplace(-distance, walls, loc);
+        }
+    }
+}
+
 ClearanceTable calculate_neighbourhood_clearance(
     const SharedEnvironment* env,
     const ClearanceTable& base_clearance,
@@ -514,22 +553,25 @@ static void ensure_parking_clearance(const SharedEnvironment* env)
     if (parking_clearance_ready)
         return;
 
-    cout << "[clearance] boundary_aware=" << (env->boundary_aware_clearance ? "true" : "false") << endl;
+    cout << "[clearance] boundary_aware=" << (env->boundary_aware_clearance ? "true" : "false")
+         << " iterative=" << (env->iterative_clearance ? "true" : "false") << endl;
 
     const int rows = env->rows;
     const int cols = env->cols;
     const int map_size = static_cast<int>(env->map.size());
 
     const bool build_ranking = env->parking_model != 7 && env->parking_model != 8;
+    const auto suffix = env->iterative_clearance ? ".iterative.clearance.json" : ".clearance.json";
     const std::filesystem::path cache_path = env->map_path.empty() ?
-        std::filesystem::path{} : std::filesystem::path(env->map_path + ".clearance.json");
+        std::filesystem::path{} : std::filesystem::path(env->map_path + suffix);
     const auto metadata = clearance_cache_metadata(env);
     if (!cache_path.empty() && load_clearance_cache(cache_path, metadata, env))
         cout << "[clearance] Loaded cache: " << cache_path << endl;
     else
     {
-        // Measure all cells against the same fixed map, then smooth once before ranking.
         map_clearance = calculate_map_clearance(env->map, rows, cols, env->boundary_aware_clearance);
+        if (env->iterative_clearance)
+            apply_iterative_clearance(map_clearance, rows, cols);
         if (kUseNeighbourhoodClearance)
             map_clearance = calculate_neighbourhood_clearance(
                 env, map_clearance, kNeighbourhoodDecay, kNeighbourhoodMinWeight);

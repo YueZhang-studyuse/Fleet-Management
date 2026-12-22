@@ -45,6 +45,10 @@ Edit these settings inside this script:
     PARKING_MODELS = [7]         Run sequential additive clearance/traffic parking.
     PARKING_MODELS = [5, 6, 7, 8] Sweep clearance-only, normalized traffic-only,
                                   sequential additive, and joint additive parking.
+    ITERATIVE_CLEARANCE_VALUES = []  Use the executable's default (static).
+    ITERATIVE_CLEARANCE_VALUES = [True]  Enable virtual placements before smoothing.
+    ITERATIVE_CLEARANCE_VALUES = [False, True]  Compare static and iterative clearance
+                                with parking models 3, 4, 5, 7 or 8.
     B_C_VALUES = []              Omit --b_c; use the executable's default (currently 2.0).
     B_T_VALUES = []              Omit --b_t; use the executable's default (currently 0.5).
     B_C_VALUES = [1.0, 2.0]      Sweep clearance penalty coefficients.
@@ -66,13 +70,14 @@ Edit these settings inside this script:
     EXPERIMENT_NAME             Subfolder identifying this experiment batch.
     CONTINUE_ON_ERROR           Whether to continue after a failed simulation.
 
-Each instance runs every combination of the scheduler, parking, traffic, and
+Each instance runs every combination of the scheduler, parking, clearance, traffic, and
 coefficient settings. Each empty coefficient list contributes one default case
 and omits that CLI option. An empty PARKING_MODELS list runs once per other combination and
 omits --parkingModel, allowing the executable's default to apply.
 Results go to outputs/<domain>_sweep/<EXPERIMENT_NAME>/{json,logs,cout}/.
 Filenames include the commit window and, when selected explicitly, parking model.
 Explicit coefficients add tags such as _bc2.0_bt0.5 to all output filenames.
+Explicit clearance choices add _iter0 (static) or _iter1 (iterative).
 Every run enables --gzip and writes compact JSON to a .json.gz file; logs and
 cout remain plain text. Read results with gzip.open(path, "rt") and json.load().
 """
@@ -116,6 +121,7 @@ OUTPUT_SCREEN = 1
 # Sweep options from src/driver.cpp
 SCHEDULE_MODELS = [1]          # -m / --scheduleModel
 PARKING_MODELS = []            # --parkingModel; empty uses the executable's default
+ITERATIVE_CLEARANCE_VALUES = []  # --iterativeClearance, e.g. [False, True]
 USE_TRAFFIC_VALUES = [True]   # -u / --useTraffic
 B_C_VALUES = []              # --b_c; empty uses the executable's default
 B_T_VALUES = []              # --b_t; empty uses the executable's default
@@ -179,6 +185,9 @@ def main() -> int:
         domain_windows[domain] = window
     domains = list(domain_windows)
     parking_models = list(dict.fromkeys(PARKING_MODELS)) or [None]
+    if any(type(value) is not bool for value in ITERATIVE_CLEARANCE_VALUES):
+        parser.error("ITERATIVE_CLEARANCE_VALUES must contain only False or True.")
+    iterative_values = list(dict.fromkeys(ITERATIVE_CLEARANCE_VALUES)) or [None]
     coefficient_sweeps = []
     for name, values in (("B_C_VALUES", B_C_VALUES), ("B_T_VALUES", B_T_VALUES)):
         normalized = []
@@ -230,6 +239,7 @@ def main() -> int:
             USE_TRAFFIC_VALUES,
             b_c_values,
             b_t_values,
+            iterative_values,
         )
     )
 
@@ -272,7 +282,8 @@ def main() -> int:
     print("Parking models: " + ", ".join(
         str(model) if model is not None else "executable default" for model in parking_models
     ))
-    for name, values in (("b_c", b_c_values), ("b_t", b_t_values)):
+    for name, values in (("b_c", b_c_values), ("b_t", b_t_values),
+                         ("iterativeClearance", iterative_values)):
         print(f"{name} values: " + ", ".join(
             str(value) if value is not None else "executable default" for value in values
         ))
@@ -293,14 +304,16 @@ def main() -> int:
         cout_dir = run_root / "cout"
         for directory in (json_dir, log_dir, cout_dir):
             directory.mkdir(parents=True, exist_ok=True)
-        for model, parking_model, use_traffic, b_c, b_t in combos:
+        for model, parking_model, use_traffic, b_c, b_t, iterative in combos:
             run_idx += 1
             parking_tag = f"_pm{parking_model}" if parking_model is not None else ""
             coefficient_tag = (f"_bc{b_c}" if b_c is not None else "") + (
                 f"_bt{b_t}" if b_t is not None else ""
             )
+            clearance_tag = f"_iter{int(iterative)}" if iterative is not None else ""
             run_tag = (
-                f"{instance.stem}_m{model}{parking_tag}_w{window}_u{int(use_traffic)}{coefficient_tag}"
+                f"{instance.stem}_m{model}{parking_tag}_w{window}_u{int(use_traffic)}"
+                f"{coefficient_tag}{clearance_tag}"
             )
             out_file = json_dir / f"{run_tag}.json.gz"
             log_file = log_dir / f"{run_tag}.log"
@@ -336,13 +349,16 @@ def main() -> int:
                 cmd.extend(["--b_c", str(b_c)])
             if b_t is not None:
                 cmd.extend(["--b_t", str(b_t)])
+            if iterative is not None:
+                cmd.extend(["--iterativeClearance", tf(iterative)])
 
             print(
                 f"[{run_idx}/{total_runs}] {instance.name} "
                 f"m={model} parking={parking_model if parking_model is not None else 'default'} "
                 f"w={window} u={int(use_traffic)} "
                 f"b_c={b_c if b_c is not None else 'default'} "
-                f"b_t={b_t if b_t is not None else 'default'}"
+                f"b_t={b_t if b_t is not None else 'default'} "
+                f"iterativeClearance={iterative if iterative is not None else 'default'}"
             )
             with cout_file.open("w", encoding="utf-8") as fout:
                 result = subprocess.run(

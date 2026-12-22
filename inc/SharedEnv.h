@@ -58,4 +58,5 @@ public:
     double parking_b_c = 2.0; // Clearance penalty coefficient (models 5, 7, 8).
     double parking_b_t = 0.5; // Traffic penalty coefficient (models 6, 7, 8).
     bool boundary_aware_clearance = true; // Treat outside-map cells as walls in base clearance.
+    bool iterative_clearance = false; // Treat each selected cell as a virtual wall during preprocessing.
 };

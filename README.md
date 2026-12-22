@@ -144,7 +144,7 @@ and keeps `b_c=0`. Models 7 and 8 use both options. Models 1–4 ignore them.
 
 The C++ scheduler settings are `SharedEnvironment::parking_b_c` and
 `parking_b_t`. Solver logs show the effective `b_c` and `b_t`. These options
-do not change `B`, traffic-weighted movement costs, or the static clearance cache.
+do not change `B`, traffic-weighted movement costs, or either clearance cache.
 
 Model 8 retains its joint task-and-parking solver and delivery-only traffic input.
 The separate model 5/6 functions have been removed. Both remaining penalty APIs
@@ -213,10 +213,16 @@ these destination penalties.
 Clearance preprocessing stores one shared table of `(double clearance, int tie-breaker)`.
 Models 3–5, 7 and 8 build it during initialization, before timestep 0, so its
 construction counts toward preprocessing rather than the online planning budget.
-On a cache miss, the scheduler computes Chebyshev distances to the nearest
-obstacle once on the original map. It then smooths that table once with
-`calculate_neighbourhood_clearance`. Selecting parking cells no longer adds
-virtual obstacles or changes the scores. The scheduler uses decay 0.25 and a
+Choose the base clearance method with `--iterativeClearance`.
+
+| Option | Base clearance | Cache beside the map |
+| --- | --- | --- |
+| `--iterativeClearance false` (default) | Chebyshev distance to the nearest wall on the original map | `<map>.clearance.json` |
+| `--iterativeClearance true` or `--iterativeClearance` | Select the cell with the greatest clearance, record its score and treat it as a wall for the remaining cells. Repeat until every traversable cell has a score. | `<map>.iterative.clearance.json` |
+
+Iterative selection breaks ties by fewer nearest walls, then lower cell ID.
+Virtual walls only affect preprocessing. Both methods smooth the completed
+table once on the original map. The scheduler uses decay 0.25 and a
 minimum weight of 0.01, which includes Chebyshev rings 1–3. Smoothed scores have
 zero tie-breakers. Models 3–5 sort the final table, models 7 and 8 use it
 directly, and models 1, 2 and 6 skip clearance preprocessing.
@@ -231,18 +237,17 @@ enable it with `--boundaryAwareClearance true`. The C++ setting is
 Neighbourhood smoothing only averages in-map traversable cells,
 so a final smoothed edge score can exceed 1.
 
-The final table is cached beside the source map, for example
-`instances/sortation_small/maps/sortation_small.map.clearance.json`. Later runs load it during
-initialization and sort only when the model needs a ranking. Models share the
-cache regardless of agent count, tasks or commit window. Map contents, dimensions,
-algorithm version, boundary-awareness flag and neighbourhood settings are checked
-before loading. Cache version 3 replaces earlier iterative tables. Missing,
-invalid or stale caches are recomputed and replaced. Cache writes are atomic and
+Here `<map>` includes the file extension, for example `sortation_small.map`.
+Each run loads or builds only the selected table. Models share the cache
+regardless of agent count, tasks or commit window. Version 4 checks the method,
+map fingerprint, dimensions, boundary setting and neighbourhood settings.
+Changing the boundary setting rebuilds the selected method's cache in place.
+Missing, invalid or stale caches are recomputed and replaced. Cache writes are atomic and
 write failures leave the computed table available for the current run.
 Maps without `SharedEnvironment::map_path`
 use in-memory preprocessing only.
 
-For unsmoothed static clearance, set `kUseNeighbourhoodClearance`
+For unsmoothed clearance in either mode, set `kUseNeighbourhoodClearance`
 to `false` in `default_planner/scheduler.cpp` and rebuild. This setting, along with
 `kNeighbourhoodDecay` and `kNeighbourhoodMinWeight`, automatically invalidates
 incompatible caches. Bump `kClearanceCacheVersion` after changing the underlying
@@ -439,6 +444,12 @@ Duplicate numeric values run once, and invalid or negative values are rejected
 before simulations start. Explicit values add filename tags such as
 `_bc2.0_bt0.5` to results and logs. Model 5 still disables the traffic term,
 model 6 disables clearance, and models 1–4 ignore these coefficients.
+
+To compare both clearance methods in `run_exp.py`, set
+`PARKING_MODELS = [7]` and `ITERATIVE_CLEARANCE_VALUES = [False, True]`.
+Results and logs use `_iter0` for static and `_iter1` for iterative.
+Use `[True]` for iterative alone. The default `[]` omits the flag and keeps
+existing filenames. Models 1, 2 and 6 skip clearance in both modes.
 
 ```shell
 python3 run_exp.py --domains empty:3 warehouseSmallMix:5

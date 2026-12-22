@@ -63,6 +63,7 @@ int main(int argc, char **argv)
         ("b_c", po::value<double>()->default_value(2.0), "clearance penalty coefficient for parking models 5, 7, 8; model 6 keeps b_c=0")
         ("b_t", po::value<double>()->default_value(0.5), "traffic penalty coefficient for parking models 6, 7, 8; model 5 keeps b_t=0")
         ("boundaryAwareClearance", po::value<bool>()->default_value(true)->implicit_value(true), "treat outside-map cells as walls in base clearance; false restores boundary-ignoring clearance (smoothing is unchanged)")
+        ("iterativeClearance", po::value<bool>()->default_value(false)->implicit_value(true), "select cells iteratively as virtual walls before smoothing (default: static map)")
         ("commitWindow,w", po::value<int>()->default_value(1), "number of action steps committed per planner call (positive)");
     clock_t start_time = clock();
     po::store(po::parse_command_line(argc, argv, desc), vm);
@@ -183,6 +184,7 @@ int main(int argc, char **argv)
     planner->env->parking_b_c = parking_b_c;
     planner->env->parking_b_t = parking_b_t;
     planner->env->boundary_aware_clearance = vm["boundaryAwareClearance"].as<bool>();
+    planner->env->iterative_clearance = vm["iterativeClearance"].as<bool>();
 
     planner->scheduler->set_use_traffic(vm["useTraffic"].as<bool>());
     planner->scheduler->pickup_traffic = vm["pickupTraffic"].as<bool>();
